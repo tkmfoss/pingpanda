@@ -35,8 +35,9 @@ PingPanda started as [Status Checker](https://github.com/BLACK-SCORP10/url-statu
 - Use `--no-colour` to disable coloured terminal output.
 - Use `--quiet` to suppress the startup banner and progress bar while keeping the report visible.
 - Save the report to a text file.
-- Save completed scan results to an atomic checkpoint after each URL finishes.
+- Persist completed scan results incrementally through a crash-safe checkpoint journal.
 - Resume interrupted scans without rechecking completed URLs; checkpoint inputs are validated before reuse.
+- Periodically compact journaled progress into an atomic checkpoint snapshot.
 - Reuse DNS resolutions within a scan through a bounded TTL cache with duplicate in-flight lookup prevention.
 - Print a summary line at the end of every run.
 - Simple command-line interface with built-in help.
@@ -176,7 +177,17 @@ python url-status-checker.py -l urls.txt --checkpoint .\\state\\scan.json
 python url-status-checker.py -l urls.txt --checkpoint .\\state\\scan.json --resume
 ```
 
-PingPanda saves progress after each completed URL to `.pingpanda-checkpoint.json` by default. A checkpoint is tied to the exact ordered URL list. If the input changes or is reordered, resume stops with a validation error rather than applying results to the wrong URLs.
+PingPanda stores the main checkpoint at `.pingpanda-checkpoint.json` by default.
+Completed URLs are appended incrementally to a temporary sidecar journal instead
+of rewriting the full JSON snapshot after every result. The journal is
+periodically compacted back into the main checkpoint using atomic replacement,
+and a normally completed scan is left with one compact snapshot.
+
+If a process stops while the final journal record is only partially written,
+previous complete records remain recoverable. A checkpoint is tied to the exact
+ordered URL list; if the input changes or is reordered, resume stops with a
+validation error rather than applying results to the wrong URLs. Existing
+version-1 checkpoint snapshots remain supported.
 
 Gracefully stop a running scan with `Ctrl+C`. The first interrupt stops new URLs from being scheduled, allows active checks to settle, saves the latest completed results, and prints a resume summary. The command exits with status `130` so scripts can distinguish an interrupted scan from a successful one.
 

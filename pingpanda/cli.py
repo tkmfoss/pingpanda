@@ -6,7 +6,7 @@ import argparse
 import math
 import sys
 
-from pingpanda.checkpoint import CheckpointError, load_checkpoint, save_checkpoint
+from pingpanda.checkpoint import CheckpointError, CheckpointJournal, load_checkpoint
 from pingpanda.constants import BANNER
 from pingpanda.assertions import (
     AssertionConfig,
@@ -415,10 +415,6 @@ async def main(argv=None):
         return 1
 
     ssl_config = build_ssl_config(args)
-
-    def persist_progress(completed_results):
-        save_checkpoint(args.checkpoint, urls, completed_results)
-
     cancellation_token = CancellationToken()
 
     if watch_config is not None:
@@ -446,6 +442,20 @@ async def main(argv=None):
         return 130 if interrupted else 0
 
     try:
+        checkpoint_store = CheckpointJournal(
+            args.checkpoint,
+            urls,
+            initial_results,
+            reset=not args.resume,
+        )
+    except CheckpointError as exc:
+        print(f"Checkpoint error: {exc}", file=sys.stderr)
+        return 1
+
+    def persist_progress(completed_results):
+        checkpoint_store.record(completed_results)
+
+    try:
         with capture_sigint(cancellation_token):
             results = await check_all(
                 urls,
@@ -464,12 +474,12 @@ async def main(argv=None):
                 dns_cache_size=args.dns_cache_size,
             )
 
-        # Also create a checkpoint for an empty or already-complete resumed scan.
-        save_checkpoint(args.checkpoint, urls, results)
+        # Leave a compact snapshot after a successful scan.
+        checkpoint_store.finalize(results)
 
     except ScanCancelled as exc:
         try:
-            save_checkpoint(args.checkpoint, urls, exc.results)
+            checkpoint_store.finalize(exc.results)
         except CheckpointError as checkpoint_exc:
             print(f"Checkpoint error: {checkpoint_exc}", file=sys.stderr)
             return 1
